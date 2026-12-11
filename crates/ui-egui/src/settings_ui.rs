@@ -1607,6 +1607,7 @@ fn builds(app: &mut CraftApp, ui: &mut Ui) {
             changed |= widgets::toggle(ui, &mut b.limits_before_first_build, "Show the card").changed();
         },
     );
+    changed |= blinded_worker_rows(&mut app.settings, ui);
     ui.add_space(theme::space::SM);
     if let Some(bytes) = app.pinned_copy_bytes {
         row(ui, "Pinned builds", "Size", |ui| {
@@ -1649,6 +1650,42 @@ fn builds(app: &mut CraftApp, ui: &mut Ui) {
     if changed {
         app.settings_changed();
     }
+}
+
+/// Blinded workers (`[ai.blind]`): the feature, the Anonymized switch and how many work at once.
+/// Returns true when a setting changed.
+fn blinded_worker_rows(settings: &mut craft_anything_engine::Settings, ui: &mut Ui) -> bool {
+    use craft_anything_ai::blind::settings::{self as blind, MAX_PARALLEL};
+    let mut s = blind::read_from(&settings.ai);
+    let mut changed = false;
+    widgets::caption(ui, "Blinded workers");
+    row(
+        ui,
+        "Blinded workers",
+        "The builder hands steps to helper models that are told only the technical task, never what is being rebuilt, so they work out their own solutions instead of recalling existing code. Their results are checked before they are used.",
+        |ui| {
+            changed |= widgets::toggle(ui, &mut s.enabled, "Use blinded workers").changed();
+        },
+    );
+    row(
+        ui,
+        "Anonymized",
+        "Names of what is being rebuilt (its title, site, files and parts) are replaced with stand-ins in what the helpers see, and put back in what they return. Off, nothing is renamed and a task that names the original is refused.",
+        |ui| {
+            ui.add_enabled_ui(s.enabled, |ui| {
+                changed |= widgets::toggle(ui, &mut s.anonymize, "Anonymize").changed();
+            });
+        },
+    );
+    row(ui, "Helpers at once", "How many helpers of one project may work at the same time.", |ui| {
+        ui.add_enabled_ui(s.enabled, |ui| {
+            changed |= number(ui, &mut s.parallel, 1..=MAX_PARALLEL, "", "");
+        });
+    });
+    if changed {
+        blind::write_into(&mut settings.ai, &s);
+    }
+    changed
 }
 
 /// The picture model is ComfyUI: where the server is, which checkpoint, an optional workflow, and

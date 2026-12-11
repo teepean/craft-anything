@@ -103,6 +103,27 @@ impl Denylist {
         self.terms.is_empty()
     }
 
+    /// The terms, as words, with how each was added and where it came from.
+    pub fn terms(&self) -> impl Iterator<Item = (&[String], &str, Source)> {
+        self.terms.iter().map(|t| (t.words.as_slice(), t.shown.as_str(), t.source))
+    }
+
+    /// Terms found in a file's contents. Text is read as text; anything else by its runs of
+    /// printable ASCII of 4 or more characters, as `strings` reads a program. `field` names the
+    /// file in what is returned.
+    pub fn check_bytes(&self, field: &str, bytes: &[u8]) -> Vec<Leak> {
+        let text = match std::str::from_utf8(bytes) {
+            Ok(t) => t.to_string(),
+            Err(_) => printable_runs(bytes),
+        };
+        let text_words = words(&text);
+        self.terms
+            .iter()
+            .filter(|t| contains_run(&text_words, &t.words))
+            .map(|t| Leak { field: field.to_string(), term: t.shown.clone(), source: t.source })
+            .collect()
+    }
+
     /// Every term found in any field of `pkg`, in field order.
     pub fn check(&self, pkg: &TaskPackage) -> Vec<Leak> {
         let mut out = Vec::new();
@@ -122,31 +143,54 @@ impl Denylist {
 /// followed by a capital (`raceCar`), and at the last capital of a run followed by a lower-case
 /// letter (`HTTPServer` is `http server`).
 pub fn words(s: &str) -> Vec<String> {
+    spans(s).into_iter().map(|w| w.word).collect()
+}
+
+/// A word of a text and where it stands in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    /// Byte offsets into the text: `text[start..end]` is the word as written.
+    pub start: usize,
+    pub end: usize,
+    /// The word in lower case.
+    pub word: String,
+}
+
+/// The words of `s` (as [`words`] splits them) with their byte offsets.
+pub fn spans(s: &str) -> Vec<Span> {
     let mut out = Vec::new();
-    let mut cur = String::new();
-    let chars: Vec<char> = s.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut cur: Option<Span> = None;
+    for (i, &(at, c)) in chars.iter().enumerate() {
         if !c.is_alphanumeric() {
-            flush(&mut out, &mut cur);
+            out.extend(cur.take());
             continue;
         }
-        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).copied();
-        let next = chars.get(i + 1).copied();
+        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).map(|&(_, p)| p);
+        let next = chars.get(i + 1).map(|&(_, n)| n);
         let camel = c.is_uppercase() && prev.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit());
         let acronym_end = c.is_uppercase() && prev.is_some_and(char::is_uppercase) && next.is_some_and(char::is_lowercase);
         if camel || acronym_end {
-            flush(&mut out, &mut cur);
+            out.extend(cur.take());
         }
-        cur.extend(c.to_lowercase());
+        let w = cur.get_or_insert_with(|| Span { start: at, end: at, word: String::new() });
+        w.word.extend(c.to_lowercase());
+        w.end = at + c.len_utf8();
     }
-    flush(&mut out, &mut cur);
+    out.extend(cur);
     out
 }
 
-fn flush(out: &mut Vec<String>, cur: &mut String) {
-    if !cur.is_empty() {
-        out.push(std::mem::take(cur));
+/// Runs of 4 or more printable ASCII characters, one per line.
+fn printable_runs(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for run in bytes.split(|b| !(0x20..0x7f).contains(b)) {
+        if run.len() >= 4 {
+            out.push_str(&String::from_utf8_lossy(run));
+            out.push('\n');
+        }
     }
+    out
 }
 
 /// Whether `needle` stands as a run of whole words inside `hay`.
@@ -259,10 +303,27 @@ mod tests {
     fn a_local_program_is_denied_by_its_file_name_in_any_field() {
         let d = Denylist::from_parts("p", &TargetRef::Local { path: "/games/SuperBlaster.exe".into() }, "Make my own version");
         let mut p = pkg("Decode the level format.");
-        p.inputs = vec!["super_blaster/levels.bin".into()];
+        p.inputs = vec![super::super::Input { from: "capture/levels.bin".into(), to: "super_blaster/levels.bin".into() }];
         let leaks = d.check(&p);
         assert_eq!(leaks.len(), 1);
         assert_eq!(leaks.first().map(|l| (l.field.as_str(), l.source)), Some(("inputs[0]", Source::Target)));
+    }
+
+    #[test]
+    fn a_name_inside_a_binary_file_is_found_by_its_printable_runs() {
+        let d = Denylist::from_parts("p", &TargetRef::Local { path: "/games/SuperBlaster.exe".into() }, "");
+        let mut bytes = vec![0u8, 1, 2, 255];
+        bytes.extend_from_slice(b"SUPER_BLASTER v1.2");
+        bytes.extend_from_slice(&[0, 0, 0xfe]);
+        assert_eq!(d.check_bytes("inputs[0]", &bytes).len(), 1);
+        assert!(d.check_bytes("inputs[0]", b"\x00\x01plain data\x00").is_empty());
+    }
+
+    #[test]
+    fn spans_point_at_the_words_as_written() {
+        let text = "let AcmeRaceCar = 1;";
+        let got: Vec<&str> = spans(text).iter().map(|w| text.get(w.start..w.end).unwrap_or("")).collect();
+        assert_eq!(got, ["let", "Acme", "Race", "Car", "1"]);
     }
 
     #[test]

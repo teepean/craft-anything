@@ -52,6 +52,21 @@ impl BlindSettings {
     }
 }
 
+/// The settings as `config.toml`'s `[ai]` table holds them.
+pub fn read_from(ai: &toml::Table) -> BlindSettings {
+    ai.get("blind").and_then(|v| v.clone().try_into().ok()).unwrap_or_default()
+}
+
+/// Put `s` into `config.toml`'s `[ai]` table, leaving its other keys as they are. The defaults
+/// take the section out.
+pub fn write_into(ai: &mut toml::Table, s: &BlindSettings) {
+    if s.is_default() {
+        ai.remove("blind");
+    } else if let Ok(v) = toml::Value::try_from(s) {
+        ai.insert("blind".into(), v);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +84,17 @@ mod tests {
         assert!(!saved.contains_key("blind"), "{saved:?}");
         let t: toml::Table = toml::from_str("[blind]\nenabled = true\nanonymize = true\n").unwrap();
         assert!(crate::AiConfig::from_table(&t).unwrap().blind.anonymizes());
+    }
+
+    #[test]
+    fn writing_the_section_leaves_the_rest_of_the_ai_table_alone() {
+        let mut ai: toml::Table = toml::from_str("fallback_chain = [\"A\"]\n[roles]\nlead = \"A\"\n").unwrap();
+        let on = BlindSettings { enabled: true, anonymize: true, ..BlindSettings::default() };
+        write_into(&mut ai, &on);
+        assert_eq!(read_from(&ai), on);
+        assert!(ai.contains_key("fallback_chain") && ai.contains_key("roles"));
+        write_into(&mut ai, &BlindSettings::default());
+        assert!(!ai.contains_key("blind"), "the defaults take the section out");
     }
 
     #[test]

@@ -299,7 +299,9 @@ impl Worker {
             .into_iter()
             .filter(|c| c.kinds.is_empty() || c.kinds.iter().any(|k| k == kind.id()))
             .map(|check| Box::new(plugin_check::PluginJudge { check, kind: kind.id() }) as Box<dyn Check>);
-        let all: Vec<Box<dyn Check>> = if ws.manifest.own_project() { own::checks() } else { kind.checks(ws) };
+        let mut all: Vec<Box<dyn Check>> = if ws.manifest.own_project() { own::checks() } else { kind.checks(ws) };
+        // Test vectors of the original's behaviour, when the Lead of blinded workers saved them.
+        all.push(Box::new(VectorsCheck));
         // A check that doesn't run in this run leaves no result, and isn't numbered or named.
         let checks: Vec<Box<dyn Check>> = all.into_iter().chain(plugin_checks).filter(|c| c.applies(&cx)).collect();
         let mut out = Vec::new();
@@ -387,6 +389,26 @@ impl Check for BuildCheck {
             build_check(&cx.ws.app_dir(), cx.ws.app_place(), &cx.ws.manifest.stack, cx.ws.manifest.toolchain.as_deref(), cx.editor(), &cx.stop(), &[])?;
         // #736: a failed build of an empty app/ says first that nothing was written.
         let note = if !passed && app_is_empty(cx.ws) { format!("{} {note}", no_files_yet(cx.ws)) } else { note };
+        Ok(CheckResult::new(self.id(), cx.round, passed, note))
+    }
+}
+
+/// The app gives the original's recorded output for each saved test vector
+/// ([`crate::blind::vectors`]). Runs only when the project has vectors and a replay setup.
+pub struct VectorsCheck;
+
+impl Check for VectorsCheck {
+    fn id(&self) -> &'static str {
+        crate::blind::vectors::CHECK_ID
+    }
+    fn applies(&self, cx: &CheckCx) -> bool {
+        crate::blind::vectors::present(&cx.ws.root)
+    }
+    fn run(&self, cx: &mut CheckCx) -> Result<CheckResult, ToolError> {
+        let (setup, vectors) = crate::blind::vectors::load(&cx.ws.root)?;
+        let stop = cx.stop();
+        let results = crate::blind::vectors::replay(&cx.ws.app_dir(), &setup, &vectors, &|| stop.check().is_err())?;
+        let (passed, note) = crate::blind::vectors::summary(&results);
         Ok(CheckResult::new(self.id(), cx.round, passed, note))
     }
 }

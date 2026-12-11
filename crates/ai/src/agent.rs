@@ -314,6 +314,9 @@ pub struct LoopConfig {
     pub detach_workspace_investigation: bool,
     /// Request records go to this project instead of the host's.
     pub project: Option<std::path::PathBuf>,
+    /// The whole system prompt, in place of the investigation method and the investigation so
+    /// far: a blinded worker ([`crate::blind`]) must not be told about the project.
+    pub system: Option<String>,
 }
 
 impl Default for LoopConfig {
@@ -330,6 +333,7 @@ impl Default for LoopConfig {
             notes: None,
             detach_workspace_investigation: false,
             project: None,
+            system: None,
         }
     }
 }
@@ -506,8 +510,10 @@ impl AgentLoop {
             self.last_input = 0;
             self.last_history_estimate = 0;
         }
-        let inv = self.host.investigation();
-        self.system = Some(prompt::system_prompt(self.cfg.beginner, self.host.clean_room(), &inv, !lean));
+        self.system = Some(match &self.cfg.system {
+            Some(own) => own.clone(),
+            None => prompt::system_prompt(self.cfg.beginner, self.host.clean_room(), &self.host.investigation(), !lean),
+        });
         self.system_lean = lean;
         if self.cfg.lean_for_local
             && let Some(slot) = self.chain.get(self.current)

@@ -82,6 +82,18 @@ pub const TOOLS: &[&str] = &[
     "rebuild_question_ask",
     "rebuild_questions_list",
     "rebuild_stop",
+    // Blinded workers: the Lead hands steps out and takes results in; a worker reads only the
+    // copies in its step folder, never the target.
+    "rebuild_task_send",
+    "rebuild_task_status",
+    "rebuild_task_result",
+    "rebuild_task_stop",
+    "rebuild_task_merge",
+    "rebuild_task_decide",
+    "rebuild_task_probe",
+    "rebuild_terms_add",
+    "rebuild_vectors_replay",
+    "rebuild_code_compare",
     // The builder's own project.
     "build_files_list",
     "build_files_search",

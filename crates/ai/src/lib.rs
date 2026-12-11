@@ -634,6 +634,7 @@ pub fn tools() -> Vec<craft_anything_engine::ToolSpec> {
     v.extend(key_tools::specs());
     v.extend(model_tools::specs());
     v.extend(model_options::specs());
+    v.extend(blind::tools::specs());
     v
 }
 
@@ -1493,8 +1494,32 @@ impl AiHub {
         notes: Option<PathBuf>,
     ) -> Result<ApiConversation, ToolError> {
         use craft_anything_engine::Toolset;
-        let toolsets = if deep { self.engine.registry().toolsets() } else { vec![Toolset::Core, Toolset::Build] };
+        let mut toolsets = if deep { self.engine.registry().toolsets() } else { vec![Toolset::Core, Toolset::Build] };
+        // The Lead's tools for blinded workers, only while they are on.
+        if self.config().blind.enabled && !toolsets.contains(&blind::tools::CREW_TOOLSET) {
+            toolsets.push(blind::tools::CREW_TOOLSET);
+        } else if !self.config().blind.enabled {
+            toolsets.retain(|t| *t != blind::tools::CREW_TOOLSET);
+        }
         self.start_loop(entry, &toolsets, LoopConfig { beginner, transcript, deep, lean_for_local: true, notes, ..LoopConfig::default() })
+    }
+
+    /// Start a blinded worker ([`blind`]): our agent loop on the worker's own host (its step folder
+    /// and nothing else), with a system prompt that names no project. An implementing worker gets
+    /// a builder's room for steps.
+    pub fn start_worker(&self, entry: &BackendEntry, host: Arc<blind::host::BlindHost>, mode: blind::Mode) -> Result<ApiConversation, ToolError> {
+        let mut slot = self.build_model(entry)?;
+        if mode == blind::Mode::Implement {
+            slot.max_turns = slot.max_turns.max(agent::BUILDER_MAX_TURNS);
+        }
+        let cfg = LoopConfig {
+            system: Some(blind::worker::SYSTEM.into()),
+            prices: self.config().prices.clone(),
+            logs: self.failure_logs(),
+            deep: false,
+            ..LoopConfig::default()
+        };
+        ApiConversation::start_with(host, vec![slot], cfg, blind::host::worker_toolsets())
     }
 
     /// Start the asset extractor: our agent loop with the Build tools and the game archive tools.

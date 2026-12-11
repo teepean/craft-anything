@@ -1095,7 +1095,10 @@ impl Worker {
         let s = self.engine.session();
         let ghidra = s.settings.ghidra_launcher().is_some();
         let image_model = s.settings.assets.image_model.clone();
+        // Blinded workers on: the builder leads them (crate::blind).
+        let crew = crate::blind::settings::read_from(&s.settings.ai).enabled;
         drop(s);
+        let lead = |b: String| if crew { format!("{b}\n\n{}", crate::blind::lead_brief(deep)) } else { b };
         let cx = BriefCx {
             ws,
             deep,
@@ -1115,7 +1118,7 @@ impl Worker {
             // Carrying on after a stop: the same, told to finish what it was doing.
             None if carrying_on && !first && has_history => continue_prompt(kind, api_loop) + &now(),
             _ => {
-                let b = brief(kind, &cx, opts.message.as_deref());
+                let b = lead(brief(kind, &cx, opts.message.as_deref()));
                 if api_loop { format!("{API_BUILDER}{}\n\n{b}", if sees_pictures { "" } else { BLIND_BUILDER }) } else { b }
             }
         };
@@ -1127,7 +1130,7 @@ impl Worker {
         // one starts from the brief and what the project already has.
         let mut fresh = (!api_loop && resumed).then(|| {
             let handoff = keeper.as_ref().and_then(|a| a.handoff(&kept_session(ws)?, HANDOFF_CHARS));
-            resumed_elsewhere(&brief(kind, &cx, opts.message.as_deref()), &ws.manifest.last_reply, handoff.as_deref())
+            resumed_elsewhere(&lead(brief(kind, &cx, opts.message.as_deref())), &ws.manifest.last_reply, handoff.as_deref())
         });
         // "Just ask" runs apart from the builder's session, and the person's message may follow on from it (#857).
         let new_request = opts.message.as_deref().is_some_and(|m| !m.trim().is_empty());
@@ -1864,7 +1867,13 @@ impl Worker {
                     // Our own loop asks before tools that need consent. The Build tools are the
                     // builder's job (they apply the approval policy themselves); nothing else runs.
                     AgentEvent::ConsentNeeded { call_id, tool, .. } => {
-                        if self.engine.registry().get(tool).is_some_and(|s| s.toolset == craft_anything_engine::Toolset::Build) {
+                        // The Lead's tools for blinded workers are the builder's job too.
+                        if self
+                            .engine
+                            .registry()
+                            .get(tool)
+                            .is_some_and(|s| s.toolset == craft_anything_engine::Toolset::Build || s.toolset == crate::blind::tools::CREW_TOOLSET)
+                        {
                             agent.answer_consent(call_id, true);
                         } else {
                             // Nobody was asked: say so, or the model invents a reason (#1938).

@@ -1,6 +1,6 @@
 # Craft Anything: orchestrator with blinded workers and optional anonymization
 
-Status: plan, not yet implemented (11 December 2026).
+Status: implemented on the `orchestrated` branch except the items left open below (11 December 2026).
 
 ## Summary and goals
 
@@ -150,6 +150,22 @@ Blinding limits what a Worker knows about the source; it must never be used to h
 - **Licences.** Workers have no network, so they cannot fetch code; their constraints name the project's licence and forbid reproducing third-party code from memory. The originality check reports, it does not prove; the person remains responsible for what they publish.
 - **Secrets.** Anonymization mappings and task packages are written to the project folder after the journal's redaction (`crates/engine/src/journal.rs`), and are never sent to a backend other than the Lead's.
 
+## Using it
+
+1. Choose a Worker AI that uses an API key or a local server: Settings › AI › Roles › Worker (`[ai.roles] worker`). Agent programs aren't blinded yet.
+2. Settings › Builds › Blinded workers: turn on "Use blinded workers"; turn on "Anonymize" to have names replaced rather than refused. In `config.toml`:
+
+   ```toml
+   [ai.blind]
+   enabled = true
+   anonymize = true
+   parallel = 2
+   ```
+
+3. Start a build as usual. The builder leads: it sends steps with `rebuild_task_send`, collects them with `rebuild_task_result`, merges with `rebuild_task_merge`. From the CLI, the same tools run as `craft-anything-cli rebuild-task-send` and so on.
+4. A step a worker declined waits for you: `craft-anything-cli rebuild-task-decide --json '{"task": "t003", "decision": "skip"}'` (`stop`, `skip` or `other_approach`).
+5. Measuring: `rebuild_task_probe` on a package before sending it; a `control: true` run of the same step and `rebuild_code_compare` on the two tasks' `blind/tasks/<id>/out` folders.
+
 ## Implementation phases
 
 Work happens on the fork's `orchestrated` branch ([teepean/craft-anything](https://github.com/teepean/craft-anything/tree/orchestrated)), which is at upstream commit `b2581f5`. Each phase is one or more PRs and leaves the app working; phase 1 changes no behaviour, and the whole feature stays behind a setting until phase 4.
@@ -163,33 +179,34 @@ Work happens on the fork's `orchestrated` branch ([teepean/craft-anything](https
 
 ### Phase 2: blinded Workers in the built-in loop
 
-- [ ] `AiHub::start_worker(entry, package, step_dir)` in `crates/ai/src/lib.rs`, built on `start_loop`, using `Role::Worker` from `backend_for`
-- [ ] A `ToolHost` wrapper, `BlindHost`, in `crates/ai/src/agent.rs` or `blind/host.rs`: only the Build tools, limited to `steps/<id>/`; target, study and evidence-browsing tools hidden; no network tools
-- [ ] Tools from the AI layer, beside `rebuild/tools.rs`: `agent_delegate` (validate, leak check, start a Worker), `agent_task_status`, `agent_task_result`; registered for the Lead's loop only
-- [ ] Activity feed entries per Worker with its package (`rebuild/activity.rs`, `rebuild/feed.rs`)
-- [ ] Spending and failed-build limits applied per Worker (`rebuild/spending.rs`, `agent.rs`)
+- [x] `AiHub::start_worker(entry, host, mode)` in `crates/ai/src/lib.rs`: our agent loop on the worker's host, with `LoopConfig::system`, a system prompt that names no project (`blind/worker.rs`)
+- [x] `BlindHost` (`blind/host.rs`): its own tools only (`step_files_list`, `step_file_read`, and in implement mode `step_file_write`, `step_file_edit`, `step_command_run`), limited to a step folder outside the project (`<temp>/cany-steps/<id>`); links out of it refused; commands run with a cleared environment, home and temporary folders in the step folder, and web proxies pointed at an address nothing answers on. That last part is a barrier against habits, not a sandbox: a program that ignores proxies can still reach the network
+- [x] Lead tools (`blind/tools.rs`, toolset `crew`): `rebuild_task_send`, `rebuild_task_status`, `rebuild_task_result`, `rebuild_task_stop`, `rebuild_task_merge`, `rebuild_task_decide`, `rebuild_terms_add`; offered to a builder only while blinded workers are on, and approved by a build like the Build tools
+- [x] Each worker's own record (`blind/tasks/<id>/journal.jsonl`, scrubbed) and its task record (`task.json`: the package as it saw it, status, report, contract, files)
+- [x] Worker costs added to the project's `usage.json`, so they count against its spending limit; a task isn't started once the limit is used up
+- [ ] Worker lines in the build's activity feed and a feed view of each package in the app. Until then: `rebuild_task_status` and the files under `blind/tasks/`
 
 ### Phase 3: anonymization
 
-- [ ] `blind/anonymize.rs`: term collection, stable pseudonyms per category, rewriting of text, JSON and capture files into the step folder
-- [ ] `blind/map.json` in the project, never copied to a step folder; reverse mapping on reports, contracts and code
-- [ ] Anonymization applied to every package when the switch is on; `agent_anonymize` lets the Lead add terms
+- [x] `blind/anonymize.rs`: stand-ins `nym a`, `nym b`… for the project's terms, written in each name's own style (`AcmeRacer` → `NymA`, `acme_racer` → `nym_a`), longer names first; numbers and file structure untouched
+- [x] `blind/map.json` in the project, never copied to a step folder (`rebuild_task_send` refuses inputs under `blind/`); reports, contracts and problems are put back before the Lead reads them; code keeps its stand-ins
+- [x] Applied to every package (text fields, inline files, input names and text inputs) when the switch is on; binary inputs are copied as they are and their printable strings leak-checked
 - [ ] Later, as a second switch: pictures and visible text (`names+content`), placeholders of the same size, measurements kept
 
 ### Phase 4: orchestrated rebuild
 
-- [ ] A Lead mode in `rebuild/mod.rs`: Study as now, then the Lead writes the behaviour specification and test vectors, splits Build into tasks, dispatches Workers, merges step folders into `app/`
-- [ ] Refine sends measured differences to the Worker task that owns the component
-- [ ] Test-vector replay in the Check step for data and program behaviour (`rebuild/check.rs`)
-- [ ] Refusal handling: the step waits for the person; a refused package's hash blocks a reworded one
-- [ ] UI: Settings → Builds → "Blinded workers" and the anonymization level; a feed view of each task package (`crates/ui-egui`), with keyboard access and translated names as `AGENTS.md` rule 21 requires
-- [ ] Headless parity rows for the new actions (`crates/ui-egui/tests/headless_parity.rs`); `cargo xtask tools` and `docs/tools.md`
+- [x] Lead mode: with blinded workers on, the builder's brief gets `blind::lead_brief` (split the build, write packages, merge, record test vectors, keep refusals with the person; in Deep mode, inside knowledge only as behaviour and vectors)
+- [x] Test vectors: `rebuild_vectors_replay` saves `blind/replay.json` and `blind/vectors.json` and replays them byte for byte; every check round runs `VectorsCheck` when they exist
+- [x] Refusal handling: a declined task blocks its step, whatever the next package says, until the person decides (`rebuild_task_decide`, refused for agent and MCP callers)
+- [x] Settings › Builds › Blinded workers: "Use blinded workers", "Anonymize" and "Helpers at once" (`crates/ui-egui/src/settings_ui.rs`)
+- [ ] Refine sending a measured difference to the worker task that owns the component: the Lead does this by hand now, with a new package for the step
+- [ ] The Lead writing no app code itself is an instruction in its brief, not enforced by its tools (it needs build tools to wire parts together)
 
 ### Phase 5: measurement and agent programs
 
-- [ ] Recognition probe as an optional step before dispatch
-- [ ] Originality check against an unblinded control on sampled steps; results in the project's report
-- [ ] Blinded Workers on agent programs, adapter by adapter (`cli_agents/adapters.rs`): no user settings, step folder only, no subagents, no network tools
+- [x] Recognition probe: `rebuild_task_probe` asks the Worker model, with no tools, where a package (as it would be sent) comes from, and says whether its guess names the source
+- [x] Originality check: `rebuild_task_send` with `control: true` runs an unblinded control (never merged); `rebuild_code_compare` measures how alike two folders' code is (shared runs of 7 tokens, Jaccard)
+- [ ] Blinded workers on agent programs (Claude Code, Codex, ACP agents): refused for now with a message naming why; each adapter needs its own settings, folder and tool limits before it can be blinded
 
 ## Testing
 

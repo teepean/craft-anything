@@ -152,7 +152,7 @@ Blinding limits what a Worker knows about the source; it must never be used to h
 
 ## Using it
 
-1. Choose a Worker AI that uses an API key or a local server: Settings › AI › Roles › Worker (`[ai.roles] worker`). Agent programs aren't blinded yet.
+1. Have an AI reached with an API key or a local server in Settings › AI: for example Anthropic with a Claude API key. The Worker role uses a local model if there is one, otherwise the Lead's AI; choose another in Settings › AI › Roles › Worker (`[ai.roles] worker`). Workers run that model on Craft Anything's own agent loop. A coding agent program (Claude Code, Codex) can't be a worker, even when it is signed in with an API key, because it brings its own tools, settings and memory.
 2. Settings › Builds › Blinded workers: turn on "Use blinded workers"; turn on "Anonymize" to have names replaced rather than refused. In `config.toml`:
 
    ```toml

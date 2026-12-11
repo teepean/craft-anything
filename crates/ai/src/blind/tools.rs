@@ -321,23 +321,32 @@ fn reader(root: PathBuf) -> impl Fn(&str) -> Result<Vec<u8>, ToolError> {
     }
 }
 
+/// The AI a blinded worker runs on: the Worker role's (Settings → AI → Roles), whose default is a
+/// local model, else the Lead's. Any AI reached with an API key (Anthropic with a Claude key,
+/// OpenAI, OpenRouter, xAI) or a local server works: the worker runs on Craft Anything's own agent
+/// loop with that model. A coding agent program (Claude Code, Codex, an ACP agent) brings its own
+/// tools, settings and memory, which a blinded step can't control, so it is refused.
+pub fn worker_entry(cfg: &crate::AiConfig) -> Result<crate::BackendEntry, ToolError> {
+    let entry = cfg.backend_for(Role::Worker).cloned().ok_or_else(|| {
+        ToolError::unavailable("No AI backend is set for the Worker role.")
+            .with_remediation("Add an AI with an API key in Settings → AI, or choose one in Settings → AI → Roles.")
+    })?;
+    if entry.config.kind == BackendKind::AgentCli {
+        return Err(ToolError::unsupported(format!(
+            "{} is a coding agent program; blinded workers run on an AI reached with an API key (a Claude API key works) or a local server, where Craft Anything controls every tool the worker has.",
+            entry.config.name
+        ))
+        .with_remediation("Choose such an AI for the Worker role in Settings → AI → Roles."));
+    }
+    Ok(entry)
+}
+
 /// The Worker backend's starter: a conversation on our agent loop, on the worker's host.
 fn starter(ctx: &Ctx<'_>) -> Result<Starter, ToolError> {
     let engine = engine(ctx)
         .ok_or_else(|| ToolError::new(ErrorCode::FeatureMissing, "Workers can't be started in this engine.").with_remediation("Use the app or the CLI."))?;
     let config = ctx.session.config_dir().join("config.toml");
-    let cfg = crate::AiConfig::from_settings(&ctx.session.settings);
-    let entry = cfg
-        .backend_for(Role::Worker)
-        .cloned()
-        .ok_or_else(|| ToolError::unavailable("No AI backend is set for the Worker role.").with_remediation("Choose one in Settings → AI → Roles."))?;
-    if entry.config.kind == BackendKind::AgentCli {
-        return Err(ToolError::unsupported(format!(
-            "{} is a coding agent program; blinded workers run on an AI that uses an API key or a local server, where Craft Anything controls every tool the worker has.",
-            entry.config.name
-        ))
-        .with_remediation("Choose such an AI for the Worker role in Settings → AI → Roles."));
-    }
+    let entry = worker_entry(&crate::AiConfig::from_settings(&ctx.session.settings))?;
     Ok(Arc::new(move |host: &Arc<BlindHost>, mode: Mode| {
         let hub = AiHub::with_stores(engine.clone(), config.clone(), crate::KeyStore::system());
         Ok(Box::new(hub.start_worker(&entry, host.clone(), mode)?) as Box<dyn Conversation>)
@@ -555,6 +564,30 @@ mod tests {
         assert_eq!((g.as_deref(), c, b.as_str()), (Some("Some Game"), Some(70.0), "tile sizes"));
         assert_eq!(read_probe("{\"guess\": null, \"confidence\": 5}").0, None);
         assert_eq!(read_probe("no idea").0, None);
+    }
+
+    fn config(toml_text: &str) -> crate::AiConfig {
+        crate::AiConfig::from_table(&toml::from_str(toml_text).unwrap()).unwrap()
+    }
+
+    const CLAUDE_KEY: &str = "[[backends]]\nname = \"Claude\"\nkind = \"anthropic\"\nmodel = \"claude-sonnet-5-5\"\n";
+    const CLAUDE_CODE: &str = "[[backends]]\nname = \"Claude Code\"\nkind = \"agent_cli\"\nmodel = \"claude\"\n";
+
+    #[test]
+    fn a_claude_api_key_runs_workers_by_default_and_when_chosen() {
+        // Beside a coding agent, the Worker role falls to the AI with the key.
+        let both = config(&format!("{CLAUDE_CODE}{CLAUDE_KEY}"));
+        assert_eq!(worker_entry(&both).unwrap().config.name, "Claude");
+        let chosen = config(&format!("{CLAUDE_CODE}{CLAUDE_KEY}[roles]\nworker = \"Claude\"\n"));
+        assert_eq!(worker_entry(&chosen).unwrap().config.kind, BackendKind::Anthropic);
+    }
+
+    #[test]
+    fn a_coding_agent_program_chosen_as_worker_is_refused_with_the_reason() {
+        let cfg = config(&format!("{CLAUDE_CODE}{CLAUDE_KEY}[roles]\nworker = \"Claude Code\"\n"));
+        let e = worker_entry(&cfg).unwrap_err();
+        assert!(e.message.contains("Claude API key") && e.remediation.is_some(), "{e:?}");
+        assert!(worker_entry(&crate::AiConfig::default()).is_err(), "no AI at all");
     }
 
     #[test]

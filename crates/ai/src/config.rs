@@ -310,6 +310,9 @@ pub struct AiConfig {
     /// prompt caching survives restarts (and tests stay inside their own settings file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_id: Option<String>,
+    /// Blinded workers and the "Anonymized" switch (`[ai.blind]`), off by default.
+    #[serde(default, skip_serializing_if = "crate::blind::settings::BlindSettings::is_default")]
+    pub blind: crate::blind::settings::BlindSettings,
 }
 
 pub fn role_key(r: Role) -> &'static str {

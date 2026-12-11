@@ -11,7 +11,7 @@ Goals:
 1. **Recall suppression.** A Worker sees only the technical problem: inputs, observed behaviour, constraints. It does not see names, branding or the purpose of the work that would let it match the task to known source code.
 2. **Original solutions.** Workers derive behaviour from evidence (captures, measurements, test vectors), so the resulting code is designed for the problem rather than retrieved.
 3. **A stronger clean room.** The separation required by `AGENTS.md` rule 23 (one party writes a behaviour specification, another writes code) is enforced by the software, not only by instructions.
-4. **Optional anonymization.** The Lead can pseudonymize identifiers in the material it sends, and map them back in the results.
+4. **Optional anonymization.** An "Anonymized" switch, off by default. When on, identifiers in the material sent to Workers are replaced with stand-ins and mapped back in the results. When off, nothing is renamed; Workers still get only the leak-checked task package.
 5. **Verifiable output.** Every Worker result is checked against evidence and test vectors, so blinding does not reduce correctness.
 
 Non-goals: blinding is not used to hide authorization or purpose from a model in order to get past its refusals (see Safeguards), and it does not guarantee novelty; it only removes the cues that most strongly trigger recall.
@@ -82,7 +82,7 @@ The statement that the material is owned by, or authorized for analysis by, the 
 
 ## Optional anonymization
 
-The Lead can call `agent_anonymize` on the material for one step. It replaces identifying tokens with consistent pseudonyms, keeps a private mapping, and reverses the mapping on the Worker's results. It is off by default and set per project (`blind.anonymize = off | names | names+content`) or per step by the Lead.
+Anonymization is one switch, "Anonymized" (`[ai.blind] anonymize`, off by default), and has effect only while blinded workers are on (`enabled`). When it is on, the material sent to each Worker has identifying tokens replaced with consistent pseudonyms; a private mapping reverses them in the Worker's results. When it is off, nothing is renamed: the leak check still refuses a package that names the source, so the Lead must write around names itself. The table below lists what the switch covers now (`names`) and a possible later extension to pictures and visible text (`names+content`), which would be a second switch, not a level of this one.
 
 ### What it replaces
 
@@ -105,7 +105,7 @@ Never replaced: numeric values, timings, sizes, protocol fields and file-format 
 
 - **Structure can identify a work.** A level layout, a page structure or a well-known algorithm can be recognized without any names. Anonymization lowers the recognition rate; it does not make it zero. The recognition probe measures what is left.
 - **Too much anonymization removes information** the Worker needs, for example a domain term that explains what a value means. The Lead should replace a name with a neutral description (`the score counter`) rather than a bare token where meaning matters.
-- **Pictures** can be blurred or replaced only by the `names+content` level, and a Worker that must match visual style then gets measurements (sizes, spacing, colours) instead of the picture.
+- **Pictures** would be blurred or replaced only by the later `names+content` extension, and a Worker that must match visual style then gets measurements (sizes, spacing, colours) instead of the picture.
 
 ## Verification
 
@@ -156,10 +156,10 @@ Work happens on the fork's `orchestrated` branch ([teepean/craft-anything](https
 
 ### Phase 1: types and validation (no behaviour change)
 
-- [ ] `crates/ai/src/blind/mod.rs`: `TaskPackage`, `Mode`, `Report`, `Contract` types with `schemars` schemas; register the module in `crates/ai/src/lib.rs`
-- [ ] `blind/leak.rs`: denylist built from the workspace (target name, domain, window titles, package ids, executable names, request text, distinctive capture strings); `check(&TaskPackage) -> Vec<Leak>`
-- [ ] `blind/contract.rs`: contract validation and citation checks against the session's evidence ids
-- [ ] Settings keys `blind.enabled`, `blind.parallel`, `blind.anonymize` in `crates/ai/src/config.rs`, off by default
+- [x] `crates/ai/src/blind/mod.rs`: `TaskPackage` (with a `schemars` schema, unknown fields refused), `Mode`, `KnownFact`, and `TaskPackage::validate`
+- [x] `blind/leak.rs`: `Denylist` from the project (name, web address host, program file name, multi-word and quoted names in the request) plus terms the Lead adds; `check(&TaskPackage) -> Vec<Leak>`. Window titles, package ids and capture strings are added by the Lead through `Denylist::add` until the study feeds them in (phase 2)
+- [x] `blind/contract.rs`: `Contract` taken from the report's last ```json block; citations (evidence id, `path:start-end`, `path@0xaddress`) checked against existing evidence and the Worker's inputs
+- [x] Settings `[ai.blind]` `enabled`, `parallel` and the `anonymize` switch in `crates/ai/src/blind/settings.rs`, off by default
 
 ### Phase 2: blinded Workers in the built-in loop
 
@@ -173,8 +173,8 @@ Work happens on the fork's `orchestrated` branch ([teepean/craft-anything](https
 
 - [ ] `blind/anonymize.rs`: term collection, stable pseudonyms per category, rewriting of text, JSON and capture files into the step folder
 - [ ] `blind/map.json` in the project, never copied to a step folder; reverse mapping on reports, contracts and code
-- [ ] `agent_anonymize` tool for the Lead; levels `names` and `names+content`
-- [ ] Picture handling for `names+content`: placeholders of the same size, measurements kept
+- [ ] Anonymization applied to every package when the switch is on; `agent_anonymize` lets the Lead add terms
+- [ ] Later, as a second switch: pictures and visible text (`names+content`), placeholders of the same size, measurements kept
 
 ### Phase 4: orchestrated rebuild
 
